@@ -163,14 +163,14 @@ sub publish_tree_put_failure_fail_non_public : Test(7) {
 
   my $observer = WTSI::NPG::iRODS->new(environment          => \%ENV,
                                        strict_baton_version => 0);
-  ok($observer->is_object($target), 'The failed publish left an object in iRODS');
+  ok($observer->is_object($target), 'Expect the failed publish to leave an object in iRODS');
 
   foreach my $coll ($dest_coll, $child_coll) {
     my @acl = $observer->get_collection_permissions($coll);
-    ok(!(grep { $_->{owner} eq $public } @acl), "No public ACL on '$coll'");
+    ok(!(grep { $_->{owner} eq $public } @acl), "Expect no public ACL on '$coll'");
   }
   my @acl = $observer->get_object_permissions($target);
-  ok(!(grep { $_->{owner} eq $public } @acl), "No public ACL on '$target'");
+  ok(!(grep { $_->{owner} eq $public } @acl), "Expect no public ACL on '$target'");
 }
 
 sub npg_publish_tree_pl_metadata_from_stdin : Test(2) {
