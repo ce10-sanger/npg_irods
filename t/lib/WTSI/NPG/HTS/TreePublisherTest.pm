@@ -109,7 +109,8 @@ sub publish_tree : Test(58) {
   check_metadata($irods, map { catfile($irods_tmp_coll, $_) } @observed_paths);
 }
 
-sub publish_tree_restricted_file_after_upload_failure : Test(7) {
+# Related: npg-irods-python test_publish.test_publish_put_failure_fail_non_public
+sub publish_tree_put_failure_fail_non_public : Test(7) {
   my $irods = WTSI::NPG::iRODS->new(environment          => \%ENV,
                                     strict_baton_version => 0);
   my $public = $WTSI::NPG::iRODS::PUBLIC_GROUP;
@@ -123,7 +124,7 @@ sub publish_tree_restricted_file_after_upload_failure : Test(7) {
      'Parent collection grants public read');
 
   my $source_path = "$data_path/treepublisher/a";
-  my $dest_coll = "$irods_tmp_coll/publish_restricted";
+  my $dest_coll = "$irods_tmp_coll/publish_tree_put_failure_fail_non_public";
   my $child_coll = "$dest_coll/x";
   my $target = "$child_coll/1.txt";
   my $pub = WTSI::NPG::HTS::TreePublisher->new
