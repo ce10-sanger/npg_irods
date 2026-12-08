@@ -111,6 +111,7 @@ sub publish_tree : Test(58) {
 
 # Related: npg-irods-python test_publish.test_publish_put_failure_fail_non_public
 sub publish_tree_put_failure_fail_non_public : Test(7) {
+  # Arrange
   my $irods = WTSI::NPG::iRODS->new(environment          => \%ENV,
                                     strict_baton_version => 0);
   my $public = $WTSI::NPG::iRODS::PUBLIC_GROUP;
@@ -154,10 +155,12 @@ sub publish_tree_put_failure_fail_non_public : Test(7) {
       return $uploaded;
     };
 
+    # Act
     @counts = $pub->publish_tree(["$source_path/x/1.txt"],
                                  secondary_cb => $restrict_access);
   }
 
+  # Assert
   is($num_uploaded, 1, 'The real upload succeeded before the injected error');
   is_deeply(\@counts, [1, 1, 1], 'One file was attempted and reported failed');
 
