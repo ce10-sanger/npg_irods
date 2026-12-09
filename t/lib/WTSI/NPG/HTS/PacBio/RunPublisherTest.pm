@@ -10,6 +10,7 @@ use File::Spec::Functions;
 use File::Temp;
 use File::Which;
 use Log::Log4perl;
+use Test::MockObject::Extends;
 use Test::More;
 
 use base qw[WTSI::NPG::HTS::Test];
@@ -682,6 +683,86 @@ sub publish_files_off_instrument : Test(3) {
   unlink $pub->restart_file;
 }
 
+sub publish_files_put_failure_fail_non_public : Test(2) {
+  my $runfolder_name = 'r54097_20170727_165601';
+  my $smrt_name = '1_A02';
+  my $movie_name = 'm54097_170727_170646';
+  my $public = $WTSI::NPG::iRODS::PUBLIC_GROUP;
+  my $read = $WTSI::NPG::iRODS::READ_PERMISSION;
+
+  foreach my $state (qw[new existing]) {
+    subtest "$state SMRT cell collection" => sub {
+      my $irods = WTSI::NPG::iRODS->new(environment          => \%ENV,
+          strict_baton_version => 0);
+      my $parent = $irods->add_collection(catdir($irods_tmp_coll, $state));
+      system('ichmod', '-r', $read, $public, $parent) == 0
+          or die "Failed to grant public read on '$parent'";
+      system('ichmod', '-r', 'inherit', $parent) == 0
+          or die "Failed to enable inheritance on '$parent'";
+
+      my $dest_coll = catdir($parent, $runfolder_name);
+      my $cell_coll = catdir($dest_coll, $smrt_name);
+      my $acl_source = $parent;
+      if ($state eq 'existing') {
+        $acl_source = $irods->add_collection($cell_coll);
+      }
+      my @starting_acl = $irods->get_collection_permissions($acl_source);
+      ok((grep { $_->{owner} eq $public && $_->{level} eq $read } @starting_acl),
+          "Public read on '$acl_source' before publishing");
+
+      my $tmpdir = File::Temp->newdir(TEMPLATE => './batch_tmp.XXXXXX');
+      my $runfolder = catdir($tmpdir->dirname, $runfolder_name);
+      dircopy(catdir($data_path, $runfolder_name), $runfolder) or die $!;
+      chmod(0770, catdir($runfolder, $smrt_name))
+          or die "Failed to make '$smrt_name' group-writable: $!";
+
+      my $target = catfile($cell_coll, "$movie_name.subreads.bam");
+      my $upload_client = Test::MockObject::Extends->new(
+          WTSI::NPG::iRODS->new(environment          => \%ENV,
+              strict_baton_version => 0));
+      my $add_object = $upload_client->can('add_object');
+      my @acl_at_upload;
+      my $num_uploaded = 0;
+      $upload_client->mock(add_object => sub {
+        my (undef, undef, $remote_path) = @_;
+        my $uploaded = $add_object->(@_);
+        if ($remote_path eq $target) {
+          @acl_at_upload = $irods->get_object_permissions($target);
+          $num_uploaded++;
+          die "Simulated upload failure after creating '$target'";
+        }
+        return $uploaded;
+      });
+
+      my $pub = WTSI::NPG::HTS::PacBio::RunPublisher->new
+          (dest_collection => $dest_coll,
+              irods           => $upload_client,
+              mlwh_schema     => $wh_schema,
+              restart_file    => catfile($tmpdir->dirname, 'published.json'),
+              runfolder_path  => $runfolder);
+      my $metadata = WTSI::NPG::HTS::PacBio::MetaXMLParser->new->parse_file(
+          catfile($runfolder, $smrt_name, "$movie_name.subreadset.xml"));
+      my @run_records = $pub->find_pacbio_runs(
+          $metadata->run_name, $metadata->well_name, undef, $metadata->plate_number);
+      ok(scalar @run_records, 'The fixture SMRT cell is tracked in the warehouse');
+
+      my @counts = $pub->publish_files([$smrt_name]);
+
+      is($num_uploaded, 1, 'The real BAM upload succeeded before the injected error');
+      is_deeply(\@counts, [6, 6, 1], 'Six files attempted with one publish error');
+      ok(@acl_at_upload && !(grep { $_->{owner} eq $public } @acl_at_upload),
+          'Production BAM has no public ACL immediately after upload');
+
+      my $observer = WTSI::NPG::iRODS->new(environment          => \%ENV,
+          strict_baton_version => 0);
+      ok($observer->is_object($target), 'The failed publish left the BAM in iRODS')
+          or return;
+      my @final_acl = $observer->get_object_permissions($target);
+      ok(!(grep { $_->{owner} eq $public } @final_acl),
+          'Production BAM has no public ACL after the publish error');
+    };
+  }
+}
 sub publish_only_runfolder_writable : Test(6) {
   my $irods   = WTSI::NPG::iRODS->new(environment          => \%ENV,
                                     strict_baton_version => 0);
