@@ -109,6 +109,73 @@ sub publish_tree : Test(58) {
   check_metadata($irods, map { catfile($irods_tmp_coll, $_) } @observed_paths);
 }
 
+# Related: npg-irods-python test_publish.test_publish_put_failure_fail_non_public
+sub publish_tree_put_failure_fail_non_public : Test(7) {
+  # Arrange
+  my $irods = WTSI::NPG::iRODS->new(environment          => \%ENV,
+                                    strict_baton_version => 0);
+  my $public = $WTSI::NPG::iRODS::PUBLIC_GROUP;
+  my $read = $WTSI::NPG::iRODS::READ_PERMISSION;
+  $irods->set_collection_permissions($read, $public, $irods_tmp_coll);
+  system('ichmod', 'inherit', $irods_tmp_coll) == 0
+    or die "Failed to enable inheritance on '$irods_tmp_coll'";
+
+  my @parent_acl = $irods->get_collection_permissions($irods_tmp_coll);
+  ok((grep { $_->{owner} eq $public && $_->{level} eq $read } @parent_acl),
+     'Parent collection grants public read');
+
+  my $source_path = "$data_path/treepublisher/a";
+  my $dest_coll = "$irods_tmp_coll/publish_tree_put_failure_fail_non_public";
+  my $child_coll = "$dest_coll/x";
+  my $target = "$child_coll/1.txt";
+  my $pub = WTSI::NPG::HTS::TreePublisher->new
+    (irods            => $irods,
+     source_directory => $source_path,
+     dest_collection  => $dest_coll);
+
+  # Match the restricted-access callback in npg_publish_tree.pl.
+  my $restrict_access = sub {
+    my ($obj) = @_;
+    $obj->is_restricted_access(1);
+    return ();
+  };
+
+  my $num_uploaded = 0;
+  my @counts;
+  {
+    my $add_object = $irods->can('add_object');
+    no warnings 'redefine';
+    local *WTSI::NPG::iRODS::add_object = sub {
+      my ($self, $file, $remote_path) = @_;
+      my $uploaded = $add_object->(@_);
+      if ($remote_path eq $target) {
+        $num_uploaded++;
+        die "Simulated upload failure after creating '$target'";
+      }
+      return $uploaded;
+    };
+
+    # Act
+    @counts = $pub->publish_tree(["$source_path/x/1.txt"],
+                                 secondary_cb => $restrict_access);
+  }
+
+  # Assert
+  is($num_uploaded, 1, 'The real upload succeeded before the injected error');
+  is_deeply(\@counts, [1, 1, 1], 'One file was attempted and reported failed');
+
+  my $observer = WTSI::NPG::iRODS->new(environment          => \%ENV,
+                                       strict_baton_version => 0);
+  ok($observer->is_object($target), 'Expect the failed publish to leave an object in iRODS');
+
+  foreach my $coll ($dest_coll, $child_coll) {
+    my @acl = $observer->get_collection_permissions($coll);
+    ok(!(grep { $_->{owner} eq $public } @acl), "Expect no public ACL on '$coll'");
+  }
+  my @acl = $observer->get_object_permissions($target);
+  ok(!(grep { $_->{owner} eq $public } @acl), "Expect no public ACL on '$target'");
+}
+
 sub npg_publish_tree_pl_metadata_from_stdin : Test(2) {
   my $source_path = "${data_path}/treepublisher";
   my @expected_avus = (  
